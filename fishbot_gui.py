@@ -354,7 +354,7 @@ class FishBotGUI:
             check.grid(row=index // 2 + 1, column=index % 2, sticky="w", padx=(0, 20), pady=5)
             self.inputs.append(check)
         row = len(FOREVER_FISH) // 2 + 2
-        delete_check = ttk.Checkbutton(card, text="Удалять снятые позиции раз в час", variable=self.delete_fish_var)
+        delete_check = ttk.Checkbutton(card, text="Удалять снятые позиции во время перерыва", variable=self.delete_fish_var)
         delete_check.grid(row=row, column=0, columnspan=2, sticky="w", pady=(14, 6))
         self.inputs.append(delete_check)
         self.field(card, row + 1, "Дополнительно удалять через запятую", self.delete_items_var)
@@ -692,7 +692,7 @@ class FishBotGUI:
         if items_to_delete and not self.test_mode_var.get():
             confirmed = messagebox.askyesno(
                 "Необратимое удаление",
-                "Раз в час макрос будет удалять: " + ", ".join(items_to_delete) + ". "
+                "Во время перерывов макрос будет удалять: " + ", ".join(items_to_delete) + ". "
                 "Удаление необратимо. Продолжить?",
             )
             if not confirmed:

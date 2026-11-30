@@ -64,7 +64,6 @@ BAG_KEY = "b"
 BAG_MODEL = os.environ.get("SMARTAPI_BAG_MODEL", "gemini-3.8-flash")
 OPEN_ITEMS = ("Моллюск-болтун",)
 DELETE_ITEMS = ("Каменный угорь",)
-DELETE_FISH_EVERY = 3600
 MAX_FAILURES = 20
 TEST_MODE = False
 AI_CALL_LIMIT = 0
@@ -864,7 +863,6 @@ def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key=
             next_break = time.time() + random.uniform(*BREAK_EVERY)
             next_buff = time.time() + random.uniform(20, 45) if buff_key else float("inf")
             next_bag = time.time() - 1 if bag_check else float("inf")
-            next_delete_fish = time.time() + DELETE_FISH_EVERY if delete_fish and DELETE_ITEMS else float("inf")
             next_eat_food = time.time() + EAT_ITEM_EVERY if eat_food else float("inf")
             failures, consecutive_failures, last_helper = 0, 0, 0.0
             while not stop_event.is_set():
@@ -874,6 +872,10 @@ def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key=
                 if time.time() > next_break:
                     pause = random.uniform(*BREAK_LEN)
                     print(f"перерыв {pause / 60:.1f} мин")
+                    if delete_fish and DELETE_ITEMS:
+                        delete_listed_items(game_hwnd)
+                        if not sleep_bot(random.uniform(0.2, 0.5), stop_event):
+                            break
                     if not sleep_bot(pause, stop_event):
                         break
                     next_break = time.time() + random.uniform(*BREAK_EVERY)
@@ -882,11 +884,6 @@ def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key=
                     if bag_full:
                         break
                     next_bag = time.time() + (60 if bag_full is None else BAG_CHECK_EVERY)
-                if time.time() > next_delete_fish:
-                    delete_listed_items(game_hwnd)
-                    next_delete_fish = time.time() + DELETE_FISH_EVERY
-                    if not sleep_bot(random.uniform(0.2, 0.5), stop_event):
-                        break
                 if time.time() > next_eat_food:
                     eat_food_item(game_hwnd)
                     next_eat_food = time.time() + EAT_ITEM_EVERY
