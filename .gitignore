@@ -1,0 +1,9 @@
+dist/
+build/
+__pycache__/
+*.py[cod]
+*.spec
+.env
+*.env
+fishbot_fixed.exe
+test_*/
