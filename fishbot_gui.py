@@ -25,6 +25,7 @@ ACCENT = "#38bdf8"
 GREEN = "#34d399"
 RED = "#fb7185"
 BORDER = "#1e3a5f"
+DEFAULT_UPDATE_REPO = "duboshin52/fishbot"
 FOREVER_FISH = (
     "Сырая краснобородка",
     "Сырой черноперый луциан",
@@ -585,9 +586,9 @@ class FishBotGUI:
         path = self.profile_store.path.parent / "update.json"
         try:
             with path.open("r", encoding="utf-8") as file:
-                return str(json.load(file).get("repo", ""))
+                return str(json.load(file).get("repo") or DEFAULT_UPDATE_REPO)
         except (OSError, ValueError, TypeError):
-            return ""
+            return DEFAULT_UPDATE_REPO
 
     def save_update_repo(self):
         path = self.profile_store.path.parent / "update.json"

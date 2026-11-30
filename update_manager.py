@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -28,6 +29,21 @@ class UpdateManager:
         headers = {"User-Agent": "FishBot-Updater", "Accept": "application/vnd.github+json"}
         if os.environ.get("GITHUB_TOKEN"):
             headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+        else:
+            try:
+                result = subprocess.run(
+                    ["git", "credential", "fill"],
+                    input="protocol=https\nhost=github.com\n\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                data = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+                if data.get("username") and data.get("password"):
+                    credentials = f"{data['username']}:{data['password']}".encode()
+                    headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode()
+            except (OSError, subprocess.SubprocessError):
+                pass
         return urlopen(Request(url, headers=headers), timeout=25)
 
     def check_latest(self):
