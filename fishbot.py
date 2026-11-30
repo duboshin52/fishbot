@@ -890,7 +890,7 @@ def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key=
                 if time.time() > next_eat_food:
                     eat_food_item(game_hwnd)
                     next_eat_food = time.time() + EAT_ITEM_EVERY
-                    if not sleep_bot(random.uniform(0.2, 0.5), stop_event):
+                    if not sleep_bot(random.uniform(12, 15), stop_event):
                         break
                 if time.time() > next_buff:
                     print("обновление бафа с панели команд")
