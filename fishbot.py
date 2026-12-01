@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from ctypes import wintypes
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -112,12 +113,12 @@ class INPUT(ctypes.Structure):
 USER32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 USER32.SendInput.restype = wintypes.UINT
 USER32.GetForegroundWindow.restype = wintypes.HWND
-USER32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-USER32.PostMessageW.restype = wintypes.BOOL
-USER32.VkKeyScanW.argtypes = [wintypes.WCHAR]
-USER32.VkKeyScanW.restype = ctypes.c_short
-USER32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
-USER32.MapVirtualKeyW.restype = wintypes.UINT
+USER32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+USER32.AttachThreadInput.restype = wintypes.BOOL
+USER32.BringWindowToTop.argtypes = [wintypes.HWND]
+USER32.BringWindowToTop.restype = wintypes.BOOL
+USER32.SwitchToThisWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+USER32.SwitchToThisWindow.restype = None
 USER32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 USER32.GetAsyncKeyState.restype = ctypes.c_short
 USER32.SetWindowsHookExW.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD]
@@ -226,45 +227,49 @@ def find_game_window(pid):
     return result[0] if result else None
 
 
-def post_key(hwnd, key):
-    """Нажатие напрямую окну игры без смены активного приложения."""
-    key = key.lower()
-    virtual_keys = {"space": (0x20, 0x39), "enter": (0x0D, 0x1C),
-                    "escape": (0x1B, 0x01), "backspace": (0x08, 0x0E)}
-    if key in virtual_keys:
-        vk, scan = virtual_keys[key]
-    else:
-        if len(key) == 1:
-            vk = USER32.VkKeyScanW(key)
-            if vk == -1:
-                raise ValueError(f"Фоновый ввод клавиши {key} не настроен")
-            vk &= 0xFF
-        elif key.startswith("f") and key[1:].isdigit() and 1 <= int(key[1:]) <= 12:
-            vk = 0x70 + int(key[1:]) - 1
-        else:
-            raise ValueError(f"Фоновый ввод клавиши {key} не настроен")
-        scan = USER32.MapVirtualKeyW(vk, 0)
-    if not USER32.PostMessageW(hwnd, 0x0100, vk, 1 | (scan << 16)):
-        raise ctypes.WinError()
-    if not USER32.PostMessageW(hwnd, 0x0101, vk, 1 | (scan << 16) | 0xC0000000):
-        raise ctypes.WinError()
-
-
-def post_ctrl_a(hwnd):
-    if not USER32.PostMessageW(hwnd, 0x0100, 0x11, 1 | (0x1D << 16)):
-        raise ctypes.WinError()
-    post_key(hwnd, "a")
-    if not USER32.PostMessageW(hwnd, 0x0101, 0x11, 1 | (0x1D << 16) | 0xC0000000):
-        raise ctypes.WinError()
-
-
-def post_text(hwnd, text):
-    """Unicode-текст напрямую в поле чата игры."""
-    encoded = text.encode("utf-16-le")
-    for offset in range(0, len(encoded), 2):
-        char = int.from_bytes(encoded[offset:offset + 2], "little")
-        if not USER32.PostMessageW(hwnd, 0x0102, char, 0):
-            raise ctypes.WinError()
+@contextmanager
+def game_focus(hwnd):
+    previous = USER32.GetForegroundWindow()
+    minimized = bool(USER32.IsIconic(hwnd))
+    current_thread = KERNEL32.GetCurrentThreadId()
+    previous_thread = USER32.GetWindowThreadProcessId(previous, None) if previous else 0
+    game_thread = USER32.GetWindowThreadProcessId(hwnd, None)
+    attached = []
+    for thread_id in dict.fromkeys((previous_thread, game_thread)):
+        if thread_id and thread_id != current_thread and USER32.AttachThreadInput(current_thread, thread_id, True):
+            attached.append(thread_id)
+    if minimized:
+        USER32.ShowWindow(hwnd, 9)
+        time.sleep(0.2)
+    USER32.BringWindowToTop(hwnd)
+    cursor = pyautogui.position()
+    if previous != hwnd:
+        USER32.SetForegroundWindow(hwnd)
+        USER32.SwitchToThisWindow(hwnd, True)
+        if USER32.GetForegroundWindow() != hwnd:
+            rect = wintypes.RECT()
+            USER32.GetWindowRect(hwnd, ctypes.byref(rect))
+            x = (rect.left + rect.right) // 2
+            y = rect.top + 15
+            pyautogui.click(x, y)
+            time.sleep(0.15)
+    if USER32.GetForegroundWindow() != hwnd:
+        raise RuntimeError("Не удалось активировать окно игры, команда отменена")
+    time.sleep(0.08)
+    try:
+        yield
+    finally:
+        if minimized:
+            USER32.ShowWindow(hwnd, 6)
+        if previous and previous != hwnd:
+            USER32.SetForegroundWindow(previous)
+            if USER32.GetForegroundWindow() != previous:
+                rect = wintypes.RECT()
+                USER32.GetWindowRect(previous, ctypes.byref(rect))
+                pyautogui.click((rect.left + rect.right) // 2, rect.top + 15)
+        pyautogui.moveTo(cursor)
+        for thread_id in reversed(attached):
+            USER32.AttachThreadInput(current_thread, thread_id, False)
 
 
 def send_chat_text(hwnd, text):
@@ -272,21 +277,21 @@ def send_chat_text(hwnd, text):
     if TEST_MODE:
         print("Тестовый режим, команда не отправлена: " + text)
         return
-    if hwnd and USER32.GetForegroundWindow() != hwnd:
-        post_key(hwnd, "enter")
-        time.sleep(0.08)
-        post_ctrl_a(hwnd)
-        post_key(hwnd, "backspace")
-        time.sleep(0.03)
-        post_text(hwnd, text)
-        post_key(hwnd, "enter")
+    if hwnd:
+        with game_focus(hwnd):
+            pyautogui.press("enter")
+            time.sleep(0.08)
+            pyautogui.press("backspace", presses=255, interval=0.001)
+            time.sleep(0.03)
+            type_text(text)
+            pyautogui.press("enter")
     else:
         pyautogui.press("enter")
         time.sleep(0.08)
         pyautogui.hotkey("ctrl", "a")
         pyautogui.press("backspace")
         time.sleep(0.03)
-        type_text(text)
+        paste_text(text)
         pyautogui.press("enter")
 
 
@@ -749,7 +754,8 @@ def press_key(key, game_hwnd=None):
         return
     with KEYBOARD_LOCK:
         if game_hwnd and USER32.GetForegroundWindow() != game_hwnd:
-            post_key(game_hwnd, key)
+            with game_focus(game_hwnd):
+                pyautogui.press(key)
         else:
             pyautogui.press(key)
 
@@ -851,7 +857,7 @@ def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key=
         try:
             print(f"Бот запущен, слушаю {PROCESS} (PID {pid}). Переключитесь в игру, начинаю через 5 секунд. "
                   "Стоп: кнопка остановки, F12 или закрыть окно. Пауза: Ctrl+F12.")
-            print("Игру можно сворачивать: нажатия пойдут её окну. Автоответ читает чат, когда игра видима.")
+            print("Игру можно сворачивать: для нажатий окно кратковременно активируется и сворачивается обратно. Автоответ читает чат, когда игра видима.")
             if test_mode:
                 print("Тестовый режим: игровые клавиши и команды чата не отправляются.")
             telegram_send("FishBot запущен.")
