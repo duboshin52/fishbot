@@ -154,6 +154,7 @@ class FishBotGUI:
         self.keep_fish_vars = {name: tk.BooleanVar(value=True) for name in FOREVER_FISH}
         self.test_mode_var = tk.BooleanVar(value=False)
         self.ai_control_var = tk.BooleanVar(value=True)
+        self.ai_inventory_var = tk.BooleanVar(value=False)
         self.stop_after_var = tk.StringVar(value="")
         self.telegram_token_var = tk.StringVar(value=os.environ.get("TELEGRAM_BOT_TOKEN", ""))
         self.telegram_chat_var = tk.StringVar(value=os.environ.get("TELEGRAM_CHAT_ID", ""))
@@ -358,9 +359,13 @@ class FishBotGUI:
         delete_check = ttk.Checkbutton(card, text="Удалять снятые позиции во время перерыва", variable=self.delete_fish_var)
         delete_check.grid(row=row, column=0, columnspan=2, sticky="w", pady=(14, 6))
         self.inputs.append(delete_check)
-        self.field(card, row + 1, "Дополнительно удалять через запятую", self.delete_items_var)
+        ai_check = ttk.Checkbutton(card, text="Полностью автономное удаление ИИ-мышью",
+                                   variable=self.ai_inventory_var)
+        ai_check.grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=5)
+        self.inputs.append(ai_check)
+        self.field(card, row + 2, "Дополнительно удалять через запятую", self.delete_items_var)
         buttons = ttk.Frame(card, style="Card.TFrame")
-        buttons.grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        buttons.grid(row=row + 3, column=0, columnspan=2, sticky="w", pady=(10, 0))
         ttk.Button(buttons, text="Оставить всё", command=lambda: self.set_all_fish(True)).pack(side="left")
         ttk.Button(buttons, text="Снять всё", command=lambda: self.set_all_fish(False)).pack(side="left", padx=8)
 
@@ -499,7 +504,8 @@ class FishBotGUI:
             "auto_reply": self.auto_reply_var.get(), "bag_check": self.bag_check_var.get(),
             "auto_open_items": self.auto_open_items_var.get(), "eat_food": self.eat_food_var.get(),
             "stop_after": self.stop_after_var.get(),
-            "ai_control": self.ai_control_var.get(), "delete_fish": self.delete_fish_var.get(),
+            "ai_control": self.ai_control_var.get(), "ai_inventory": self.ai_inventory_var.get(),
+            "delete_fish": self.delete_fish_var.get(),
             "delete_items": self.delete_items_var.get(),
             "keep_fish": {name: variable.get() for name, variable in self.keep_fish_vars.items()},
             "telegram_chat_id": self.telegram_chat_var.get(),
@@ -511,7 +517,8 @@ class FishBotGUI:
             "api_url": fishbot.AI_BASE_URL, "model": fishbot.AI_MODEL, "ai_limit": "",
             "sens": str(fishbot.SENS), "floor": str(fishbot.FLOOR), "buff_key": "",
             "open_items": "Моллюск-болтун", "auto_reply": True, "bag_check": True,
-            "auto_open_items": True, "eat_food": False, "stop_after": "", "ai_control": True, "delete_fish": False,
+            "auto_open_items": True, "eat_food": False, "stop_after": "", "ai_control": True, "ai_inventory": False,
+            "delete_fish": False,
             "delete_items": "", "keep_fish": {},
             "telegram_chat_id": self.telegram_chat_var.get(),
         }
@@ -528,6 +535,7 @@ class FishBotGUI:
         self.auto_open_items_var.set(bool(values["auto_open_items"]))
         self.eat_food_var.set(bool(values["eat_food"]))
         self.ai_control_var.set(bool(values["ai_control"]))
+        self.ai_inventory_var.set(bool(values["ai_inventory"]))
         self.delete_fish_var.set(bool(values["delete_fish"]))
         self.delete_items_var.set(values["delete_items"])
         for name, variable in self.keep_fish_vars.items():
@@ -714,7 +722,8 @@ class FishBotGUI:
             "open_items": [item.strip() for item in self.open_items_var.get().split(",") if item.strip()],
             "test_mode": self.test_mode_var.get(), "telegram_token": self.telegram_token_var.get().strip(),
             "telegram_chat_id": self.telegram_chat_var.get().strip(), "ai_limit": ai_limit,
-            "ai_control": self.ai_control_var.get(), "delete_fish": bool(items_to_delete),
+            "ai_control": self.ai_control_var.get(), "ai_inventory": self.ai_inventory_var.get(),
+            "delete_fish": bool(items_to_delete),
             "delete_items": items_to_delete,
         }
         fishbot.TELEGRAM_TOKEN = config["telegram_token"]

@@ -584,6 +584,96 @@ def run_diagnostics(api_key, base_url):
     return results
 
 
+def ai_inventory_action(image, instruction):
+    """Возвращает координаты нормированные к размеру экрана, а не произвольный текст."""
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    screenshot = base64.b64encode(buffer.getvalue()).decode("ascii")
+    payload = {
+        "model": BAG_MODEL,
+        "max_tokens": 180,
+        "temperature": 0.0,
+        "messages": [
+            {"role": "system", "content": instruction},
+            {"role": "user", "content": [
+                {"type": "text", "text": "Проанализируй изображение и верни только JSON."},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + screenshot}},
+            ]},
+        ],
+    }
+    require_ai_request()
+    request = Request(
+        AI_BASE_URL + "/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": "Bearer " + AI_API_KEY, "Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=AI_TIMEOUT) as response:
+        result = json.load(response)
+    record_ai_usage(result)
+    text = result["choices"][0]["message"]["content"].strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        return {"action": "none"}
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return {"action": "none"}
+    return data if isinstance(data, dict) else {"action": "none"}
+
+
+def normalized_click(point):
+    x, y = float(point["x"]), float(point["y"])
+    if not 0 < x < 1 or not 0 < y < 1:
+        raise ValueError("Координаты за пределами экрана")
+    width, height = pyautogui.size()
+    pyautogui.click(int(width * x), int(height * y))
+
+
+def delete_inventory_with_ai(pid):
+    """Один предмет из белого списка за проход, с обязательным подтверждением координат."""
+    if not AI_API_KEY or foreground_pid() != pid:
+        return
+    try:
+        with KEYBOARD_LOCK:
+            pyautogui.press(BAG_KEY)
+            try:
+                time.sleep(0.8)
+                image = pyautogui.screenshot()
+                target = ai_inventory_action(image, (
+                    "На скриншоте сумка WoW. Выбери один предмет из списка: " + ", ".join(DELETE_ITEMS) + ". "
+                    "Верни JSON {\"action\":\"delete|none\",\"item\":\"точное имя из списка\","
+                    "\"x\":0.5,\"y\":0.5,\"confidence\":0.95}. x,y — центр ячейки предмета "
+                    "в долях ширины/высоты экрана от 0 до 1. Если предмета нет или не уверен — none."
+                ))
+                item = str(target.get("item", ""))
+                confidence = float(target.get("confidence", 0))
+                if (target.get("action") != "delete" or confidence < 0.85 or
+                        item.casefold() not in {name.casefold() for name in DELETE_ITEMS}):
+                    print("ИИ-мышь: подходящий предмет не найден или низкая уверенность, удаление отменено.")
+                    return
+                print(f"ИИ-мышь: перемещение предмета {item} за пределы сумки.")
+                normalized_click(target)
+                pyautogui.dragTo(20, 20, duration=0.35, button="left")
+                time.sleep(0.5)
+                dialog = pyautogui.screenshot()
+                confirmation = ai_inventory_action(dialog, (
+                    "Это диалог подтверждения удаления предмета WoW. Найди кнопку «Да» или «Yes», "
+                    "не «Нет». Верни JSON {\"action\":\"confirm|none\",\"x\":0.5,\"y\":0.5,"
+                    "\"confidence\":0.95}, где x,y — центр кнопки в долях экрана. Если диалога нет — none."
+                ))
+                if confirmation.get("action") == "confirm" and float(confirmation.get("confidence", 0)) >= 0.85:
+                    normalized_click(confirmation)
+                    print(f"ИИ-мышь: предмет {item} удалён.")
+                else:
+                    pyautogui.press("escape")
+                    print("ИИ-мышь: подтверждение не распознано, удаление отменено.")
+            finally:
+                pyautogui.press(BAG_KEY)
+                time.sleep(0.2)
+    except Exception as e:
+        print(f"ИИ-мышь: ошибка {type(e).__name__}: {e}")
+
+
 def ai_bag_full(image):
     """Проверяет открытую сумку лёгкой vision-моделью; при сомнении не останавливает бота."""
     buffer = io.BytesIO()
@@ -802,7 +892,7 @@ def wait_bite(tap, stop_event=None):
 def run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key="",
             auto_reply=True, bag_check=True, auto_open_items=True, eat_food=False, delete_fish=False, delete_items=None, open_items=None,
             test_mode=False, telegram_token="", telegram_chat_id="", ai_limit=0, pause_event=None,
-            ai_control=True):
+            ai_control=True, ai_inventory=False):
     mutex = acquire_instance_mutex()
     if mutex is None:
         raise RuntimeError("Другой FishBot уже работает. Закройте его перед запуском нового.")
@@ -812,7 +902,7 @@ def run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key="
                  auto_open_items=auto_open_items, eat_food=eat_food, delete_fish=delete_fish, delete_items=delete_items,
                  open_items=open_items, test_mode=test_mode,
                  telegram_token=telegram_token, telegram_chat_id=telegram_chat_id,
-                 ai_limit=ai_limit, pause_event=pause_event, ai_control=ai_control)
+                 ai_limit=ai_limit, pause_event=pause_event, ai_control=ai_control, ai_inventory=ai_inventory)
     finally:
         KERNEL32.CloseHandle(mutex)
 
@@ -820,7 +910,7 @@ def run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key="
 def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key="",
              auto_reply=True, bag_check=True, auto_open_items=True, eat_food=False, delete_fish=False, delete_items=None, open_items=None,
              test_mode=False, telegram_token="", telegram_chat_id="", ai_limit=0, pause_event=None,
-            ai_control=True):
+            ai_control=True, ai_inventory=False):
     global AI_API_KEY, AI_BASE_URL, AI_MODEL, OPEN_ITEMS, DELETE_ITEMS, TEST_MODE
     global TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, AI_CALL_LIMIT, CONTROL_PAUSED, AI_CONTROL
     AI_CONTROL = ai_control
@@ -879,7 +969,10 @@ def _run_bot(stop_event=None, api_key=None, base_url=None, model=None, buff_key=
                     pause = random.uniform(*BREAK_LEN)
                     print(f"перерыв {pause / 60:.1f} мин")
                     if delete_fish and DELETE_ITEMS:
-                        delete_listed_items(game_hwnd)
+                        if ai_inventory:
+                            delete_inventory_with_ai(pid)
+                        else:
+                            delete_listed_items(game_hwnd)
                         if not sleep_bot(random.uniform(0.2, 0.5), stop_event):
                             break
                     if not sleep_bot(pause, stop_event):
